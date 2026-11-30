@@ -2,7 +2,7 @@ name: collect
 
 on:
   schedule:
-    - cron: "5 * * * *"   # 毎時05分（UTC）。00分は混雑で遅延しやすいため避ける
+    - cron: "5,35 * * * *"   # 毎時05分・35分（UTC）。遅延・キャンセル時の取りこぼしを2回目で補う
   workflow_dispatch:       # Actions 画面から手動実行も可能
 
 permissions:
