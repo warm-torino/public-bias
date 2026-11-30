@@ -1,4 +1,4 @@
-utc_unix,long_pct,mfb_long_pct,oanda_long_pct,mfb_long_vol,mfb_short_vol,mfb_positions,utc_iso
+utc_unix,long_pct,mfb_long_pct,oanda_long_pct,mfb_long_vol,mfb_short_vol,mfb_positions,utc_iso,mfb_avg_long,mfb_avg_short
 1794101220,50.00,50.00,,258.49,254.48,2188,2026-11-08T01:27Z
 1794106380,50.00,50.00,,258.5,254.48,2189,2026-11-08T02:53Z
 1794106980,50.00,50.00,,258.5,254.48,2189,2026-11-08T03:03Z
@@ -422,3 +422,4 @@ utc_unix,long_pct,mfb_long_pct,oanda_long_pct,mfb_long_vol,mfb_short_vol,mfb_pos
 1796054880,62.00,62.00,,303.6,189.96,2316,2026-11-30T16:08Z
 1796062020,62.00,62.00,,312.99,191.61,2341,2026-11-30T18:07Z
 1796069160,62.00,62.00,,317.04,191.57,2341,2026-11-30T20:06Z
+1796073720,62.00,62.00,,316.02,191.8,2345,2026-11-30T21:22Z,211.0722,201.9709
