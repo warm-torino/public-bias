@@ -37,7 +37,8 @@ OANDA_HOSTS = {
 }
 
 HEADER = ["utc_unix", "long_pct", "mfb_long_pct", "oanda_long_pct",
-          "mfb_long_vol", "mfb_short_vol", "mfb_positions", "utc_iso"]
+          "mfb_long_vol", "mfb_short_vol", "mfb_positions", "utc_iso",
+          "mfb_avg_long", "mfb_avg_short"]
 
 log = logging.getLogger("publicbias")
 
@@ -186,7 +187,20 @@ def last_ts(path):
         return None
 
 
+def ensure_header(path):
+    """既存CSVのヘッダーが古ければ新しい列名に差し替える（データ行はそのまま）"""
+    if not path.exists():
+        return
+    with open(path, encoding="ascii", newline="") as f:
+        lines = f.read().split("\r\n")
+    if lines and lines[0] != ",".join(HEADER):
+        lines[0] = ",".join(HEADER)
+        with open(path, "w", encoding="ascii", newline="") as f:
+            f.write("\r\n".join(lines))
+
+
 def append_row(path, row):
+    ensure_header(path)
     new = not path.exists()
     with open(path, "a", newline="", encoding="ascii") as f:
         w = csv.writer(f, lineterminator="\r\n")
@@ -210,6 +224,13 @@ def main():
 
     now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     ts = int(now.timestamp())
+
+    # 1時間に2回起動するため、この時間帯を全シンボル記録済みなら API に触れず終了
+    pending = [s for s in cfg["symbols"]
+               if args.force or (last_ts(out / f"{s.upper()}.csv") or 0) // 3600 != ts // 3600]
+    if not pending:
+        log.info("この時間帯は全シンボル記録済みのため終了")
+        return 0
 
     try:
         mfb = mfb_outlook(cfg)
@@ -243,6 +264,8 @@ def main():
             m.get("shortVolume", "") if m else "",
             m.get("totalPositions", "") if m else "",
             now.strftime("%Y-%m-%dT%H:%MZ"),
+            m.get("avgLongPrice", "") if m else "",
+            m.get("avgShortPrice", "") if m else "",
         ])
         written += 1
         log.info(f"{sym}: long={long_pct:.2f}%  (myfxbook={mfb_long}, oanda={oa})")
