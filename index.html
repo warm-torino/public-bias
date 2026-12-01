@@ -64,7 +64,7 @@
 
   <div class="note" id="note">
     上：1時間足（Yahoo Finance・参考値。ゴールドは先物 GC=F）／下：リテールの買い比率（Myfxbook）。点線が50%。<br>
-    破線：リテールの平均建値（橙＝ロング、青＝ショート、Myfxbook）。表示範囲外にあるときは画面上部の数値で確認。<br>
+    破線：リテールの平均建値（橙＝ロング、青＝ショート、Myfxbook）。価格エリアの外にあるときは上端▲／下端▼に表示。縦軸をドラッグして広げると線も表示される。<br>
     ゴールドの価格は先物のため、平均建値（現物）との差は数ドルずれることがある。<br>
     時刻は日本時間。データは毎時05分・35分ごろ更新（反映まで最大10分程度）。
   </div>
@@ -243,30 +243,76 @@ async function show(sym) {
   avgHeader(sym, d);
   document.getElementById('lgTop').innerHTML = d.price.length ? '' : '<span class="err">価格データなし（次回の更新後に表示）</span>';
   applyRange();
-  clipAvg();
+  clipAvg(true);
+  setTimeout(() => clipAvg(true), 50);   // 縦軸の自動調整が終わってから再計算
   updateLegend(null);
 }
 
-// 平均建値は、表示中のローソク足の高安レンジ内にある部分だけ描画する
-// （レンジ外まで描くと下段の買い比率エリアに重なるため。値は画面上部の数値で確認できる）
-function clipAvg() {
+// 平均建値は、価格エリア（下段の買い比率エリアより上）に見えている価格帯の分だけ描画する。
+// 範囲外にあるときは、価格エリアの上端／下端に目印ラベルを出す。
+const edgeTop = document.createElement('div');
+const edgeBot = document.createElement('div');
+for (const el of [edgeTop, edgeBot]) {
+  el.style.cssText = 'position:absolute;left:8px;z-index:3;font-size:12px;line-height:1.5;' +
+    'pointer-events:none;display:none;background:rgba(13,17,23,.75);padding:1px 6px;border-radius:4px;';
+  chartEl.appendChild(el);
+}
+const PRICE_AREA = 0.63;   // 価格エリアの下端（ペイン高さに対する割合）。下段の買い比率は 0.66〜
+let clipKey = '';
+
+function clipAvg(force) {
   const d = lastData; if (!d) return;
-  const vr = chart.timeScale().getVisibleRange();
-  const vis = vr ? d.price.filter(b => b.time >= vr.from && b.time <= vr.to) : d.price;
-  if (!vis.length) { avgLong.setData([]); avgShort.setData([]); return; }
-  let lo = Infinity, hi = -Infinity;
-  for (const b of vis) { if (b.low < lo) lo = b.low; if (b.high > hi) hi = b.high; }
-  const pad = (hi - lo) * 0.05; lo -= pad; hi += pad;
+  const paneH = chartEl.clientHeight - chart.timeScale().height();
+  let hi = candles.coordinateToPrice(0);
+  let lo = candles.coordinateToPrice(paneH * PRICE_AREA);
+  if (hi === null || lo === null) {          // 描画前などで座標が取れない場合はローソク足の高安で代用
+    const vr = chart.timeScale().getVisibleRange();
+    const vis = vr ? d.price.filter(b => b.time >= vr.from && b.time <= vr.to) : d.price;
+    if (!vis.length) return;
+    lo = Math.min(...vis.map(b => b.low)); hi = Math.max(...vis.map(b => b.high));
+  }
+  const key = `${cur}|${lo}|${hi}|${d.avgL.length}|${d.avgS.length}`;
+  if (!force && key === clipKey) return;
+  clipKey = key;
+
   const clip = arr => arr.map(p => (p.value >= lo && p.value <= hi) ? p : { time: p.time });
   avgLong.setData(clip(d.avgL));
   avgShort.setData(clip(d.avgS));
+
+  // 範囲外の目印（最新値で判定）
+  const price = d.price.length ? d.price[d.price.length - 1].close : null;
+  const dg = price ? digits(price) : 5;
+  const items = [
+    ['L平均', '#ff7f50', d.avgL.length ? d.avgL[d.avgL.length - 1].value : null],
+    ['S平均', '#58a6ff', d.avgS.length ? d.avgS[d.avgS.length - 1].value : null],
+  ];
+  const up = [], dn = [];
+  for (const [label, color, v] of items) {
+    if (v === null) continue;
+    const g = price === null ? '' : `（${gap(cur, v - price)}）`;
+    const html = `<span style="color:${color}">${label} ${v.toFixed(dg)}${g}</span>`;
+    if (v > hi) up.push('▲ ' + html);
+    else if (v < lo) dn.push('▼ ' + html);
+  }
+  edgeTop.style.top = '24px';
+  edgeTop.innerHTML = up.join('　');
+  edgeTop.style.display = up.length ? 'block' : 'none';
+  edgeBot.style.top = `${Math.round(paneH * PRICE_AREA) - 22}px`;
+  edgeBot.innerHTML = dn.join('　');
+  edgeBot.style.display = dn.length ? 'block' : 'none';
 }
+
+// 時間軸のスクロール・縦軸のドラッグ・ホイール・リサイズのたびに再計算
 let clipPending = false;
-chart.timeScale().subscribeVisibleTimeRangeChange(() => {
+function scheduleClip() {
   if (clipPending) return;
   clipPending = true;
-  requestAnimationFrame(() => { clipPending = false; clipAvg(); });
-});
+  requestAnimationFrame(() => { clipPending = false; clipAvg(false); });
+}
+chart.timeScale().subscribeVisibleTimeRangeChange(scheduleClip);
+chart.subscribeCrosshairMove(scheduleClip);
+for (const ev of ['pointerup', 'pointermove', 'wheel', 'dblclick']) chartEl.addEventListener(ev, scheduleClip, { passive: true });
+window.addEventListener('resize', scheduleClip);
 
 function updateLegend(param) {
   const d = lastData; if (!d) return;
