@@ -30,6 +30,10 @@
   .ranges { display:flex; gap:6px; margin-top:8px; }
   .note { font-size:12px; color:var(--mute); margin-top:10px; line-height:1.6; }
   .err { color:var(--short); }
+  .avg { display:flex; flex-wrap:wrap; gap:4px 18px; margin:0 2px 8px; font-size:13px; color:var(--mute); }
+  .avg b { font-weight:600; }
+  .avg .al { color:#ff7f50; } .avg .as { color:#58a6ff; }
+  .avg .loss { color:var(--short); } .avg .gain { color:var(--long); }
 </style>
 </head>
 <body>
@@ -43,6 +47,7 @@
     <span class="sub" id="hPos"></span>
     <span class="sub" id="hTime"></span>
   </div>
+  <div class="avg" id="hAvg"></div>
   <div class="bar"><div id="hBar" style="width:50%"></div></div>
 
   <div id="chart">
@@ -59,7 +64,9 @@
 
   <div class="note" id="note">
     上：1時間足（Yahoo Finance・参考値。ゴールドは先物 GC=F）／下：リテールの買い比率（Myfxbook）。点線が50%。<br>
-    時刻は日本時間。データは毎時05分ごろ更新（反映まで最大10分程度）。
+    破線：リテールの平均建値（橙＝ロング、青＝ショート、Myfxbook）。表示範囲外にあるときは画面上部の数値で確認。<br>
+    ゴールドの価格は先物のため、平均建値（現物）との差は数ドルずれることがある。<br>
+    時刻は日本時間。データは毎時05分・35分ごろ更新（反映まで最大10分程度）。
   </div>
 </div>
 
@@ -101,6 +108,16 @@ chart.priceScale('sent').applyOptions({ scaleMargins: { top: 0.66, bottom: 0.03 
 sent.createPriceLine({ price: 50, color: '#8b949e', lineWidth: 1,
   lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible: false });
 
+// リテール平均建値（ローソク足と同じ価格軸。遠く離れていても縦軸を潰さないよう自動スケール対象外）
+const avgOpts = (color, title) => ({
+  color, lineWidth: 2, lineStyle: LightweightCharts.LineStyle.Dashed,
+  lineType: LightweightCharts.LineType.WithSteps, title,
+  crosshairMarkerVisible: false, priceLineVisible: false,
+  autoscaleInfoProvider: () => null,
+});
+const avgLong  = chart.addLineSeries(avgOpts('#ff7f50', 'L平均'));
+const avgShort = chart.addLineSeries(avgOpts('#58a6ff', 'S平均'));
+
 // ---------- CSV
 async function getText(url) {
   const r = await fetch(url + '?t=' + Date.now(), { cache: 'no-store' });
@@ -114,17 +131,23 @@ function parseCsv(txt) {
 }
 
 async function loadSymbol(sym) {
-  const out = { sent: [], price: [], rows: [] };
+  const out = { sent: [], price: [], rows: [], avgL: [], avgS: [] };
   try {
     const rows = parseCsv(await getText(`data/${sym}.csv`));
     out.rows = rows;
-    const m = new Map();
+    const m = new Map(), ml = new Map(), ms = new Map();
     for (const r of rows) {
       const t = Math.floor(+r.utc_unix / 3600) * 3600;   // 価格の足に揃える
       const v = parseFloat(r.long_pct);
       if (!isNaN(v)) m.set(t, v);
+      const al = parseFloat(r.mfb_avg_long), as = parseFloat(r.mfb_avg_short);
+      if (al > 0) ml.set(t, al);
+      if (as > 0) ms.set(t, as);
     }
-    out.sent = [...m].sort((a, b) => a[0] - b[0]).map(([t, v]) => ({ time: t + JST, value: v }));
+    const toSeries = mp => [...mp].sort((a, b) => a[0] - b[0]).map(([t, v]) => ({ time: t + JST, value: v }));
+    out.sent = toSeries(m);
+    out.avgL = toSeries(ml);
+    out.avgS = toSeries(ms);
   } catch (e) { out.sentErr = e.message; }
   try {
     const rows = parseCsv(await getText(`data/price/${sym}.csv`));
@@ -140,6 +163,31 @@ function fmtTime(unixUtc) {
     { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 function digits(p) { return p < 50 ? 5 : p < 1000 ? 3 : 2; }
+
+// 現在値と平均建値の差（FX は pips、ゴールドはドル）
+function gap(sym, diff) {
+  if (sym === 'XAUUSD') return `${diff >= 0 ? '+' : '−'}$${Math.abs(diff).toFixed(1)}`;
+  const pip = sym.endsWith('JPY') ? 0.01 : 0.0001;
+  const p = diff / pip;
+  return `${p >= 0 ? '+' : '−'}${Math.abs(p).toFixed(0)}p`;
+}
+
+function avgHeader(sym, d) {
+  const el = document.getElementById('hAvg');
+  const price = d.price.length ? d.price[d.price.length - 1].close : null;
+  const al = d.avgL.length ? d.avgL[d.avgL.length - 1].value : null;
+  const as = d.avgS.length ? d.avgS[d.avgS.length - 1].value : null;
+  if (al === null && as === null) { el.innerHTML = '平均建値：データ蓄積中'; return; }
+  const dg = digits(al || as);
+  const part = (label, cls, avg, pnl) => avg === null ? '' :
+    `<span><b class="${cls}">${label} ${avg.toFixed(dg)}</b>` +
+    (price === null ? '' :
+      `（現在値まで ${gap(sym, price - avg)}・<span class="${pnl >= 0 ? 'gain' : 'loss'}">${pnl >= 0 ? '含み益' : '含み損'}</span>）`) +
+    `</span>`;
+  el.innerHTML =
+    part('ロング平均', 'al', al, price === null || al === null ? 0 : price - al) +
+    part('ショート平均', 'as', as, price === null || as === null ? 0 : as - price);
+}
 
 function header(sym, d) {
   document.getElementById('hSym').textContent = sym;
@@ -187,25 +235,59 @@ async function show(sym) {
     candles.applyOptions({ priceFormat: { type: 'price', precision: dg, minMove: Math.pow(10, -dg) } });
   }
   sent.setData(d.sent);
+  const fmt = d.price.length ? digits(d.price[d.price.length - 1].close) : 5;
+  const pf = { type: 'price', precision: fmt, minMove: Math.pow(10, -fmt) };
+  avgLong.applyOptions({ priceFormat: pf });
+  avgShort.applyOptions({ priceFormat: pf });
   header(sym, d);
+  avgHeader(sym, d);
   document.getElementById('lgTop').innerHTML = d.price.length ? '' : '<span class="err">価格データなし（次回の更新後に表示）</span>';
   applyRange();
+  clipAvg();
   updateLegend(null);
 }
 
+// 平均建値は、表示中のローソク足の高安レンジ内にある部分だけ描画する
+// （レンジ外まで描くと下段の買い比率エリアに重なるため。値は画面上部の数値で確認できる）
+function clipAvg() {
+  const d = lastData; if (!d) return;
+  const vr = chart.timeScale().getVisibleRange();
+  const vis = vr ? d.price.filter(b => b.time >= vr.from && b.time <= vr.to) : d.price;
+  if (!vis.length) { avgLong.setData([]); avgShort.setData([]); return; }
+  let lo = Infinity, hi = -Infinity;
+  for (const b of vis) { if (b.low < lo) lo = b.low; if (b.high > hi) hi = b.high; }
+  const pad = (hi - lo) * 0.05; lo -= pad; hi += pad;
+  const clip = arr => arr.map(p => (p.value >= lo && p.value <= hi) ? p : { time: p.time });
+  avgLong.setData(clip(d.avgL));
+  avgShort.setData(clip(d.avgS));
+}
+let clipPending = false;
+chart.timeScale().subscribeVisibleTimeRangeChange(() => {
+  if (clipPending) return;
+  clipPending = true;
+  requestAnimationFrame(() => { clipPending = false; clipAvg(); });
+});
+
 function updateLegend(param) {
   const d = lastData; if (!d) return;
-  let bar = null, s = null;
+  let bar = null, s = null, al = null, as = null;
   if (param && param.time) {
     bar = param.seriesData.get(candles) || null;
     s = param.seriesData.get(sent) || null;
+    al = param.seriesData.get(avgLong) || null;
+    as = param.seriesData.get(avgShort) || null;
   } else {
     bar = d.price[d.price.length - 1] || null;
     s = d.sent[d.sent.length - 1] || null;
+    al = d.avgL[d.avgL.length - 1] || null;
+    as = d.avgS[d.avgS.length - 1] || null;
   }
   if (d.price.length) {
     const dg = bar ? digits(bar.close) : 2;
-    document.getElementById('lgTop').textContent = bar ? `終値 ${bar.close.toFixed(dg)}` : '';
+    let t = bar ? `終値 ${bar.close.toFixed(dg)}` : '';
+    if (al) t += `　L平均 ${al.value.toFixed(dg)}`;
+    if (as) t += `　S平均 ${as.value.toFixed(dg)}`;
+    document.getElementById('lgTop').textContent = t;
   }
   document.getElementById('lgBot').textContent = s ? `買い比率 ${s.value.toFixed(1)}%` : '';
 }
