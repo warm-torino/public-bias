@@ -36,6 +36,10 @@ jobs:
         run: python price_collector.py
         continue-on-error: true   # 価格が取れなくてもセンチメントの保存は続ける
 
+      - name: CFTC
+        run: python cftc_collector.py
+        continue-on-error: true   # 週に数回だけ CFTC にアクセス。失敗しても他の保存は続ける
+
       - name: Commit CSV
         run: |
           git config user.name "github-actions[bot]"
