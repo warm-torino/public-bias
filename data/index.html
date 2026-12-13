@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Public Bias</title>
+<script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --mute:#8b949e;
+          --long:#3fb950; --short:#f85149; --accent:#d29922; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--bg); color:var(--fg);
+              font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif; }
+  .wrap { max-width:1100px; margin:0 auto; padding:10px 10px calc(10px + env(safe-area-inset-bottom)); }
+  .syms { display:flex; gap:6px; overflow-x:auto; padding-bottom:6px; scrollbar-width:none; }
+  .syms::-webkit-scrollbar { display:none; }
+  .syms button, .ranges button { background:var(--panel); color:var(--mute); border:1px solid var(--line);
+      border-radius:6px; padding:7px 11px; font-size:14px; white-space:nowrap; cursor:pointer; }
+  .syms button.on, .ranges button.on { color:var(--fg); border-color:var(--accent); }
+  .head { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 16px; margin:8px 2px; }
+  .head .sym { font-size:20px; font-weight:700; }
+  .head .big { font-size:26px; font-weight:700; }
+  .head .sub { font-size:13px; color:var(--mute); }
+  .bar { height:8px; border-radius:4px; background:var(--short); overflow:hidden; margin:2px 2px 8px; }
+  .bar > div { height:100%; background:var(--long); }
+  #chart { position:relative; width:100%; height:72vh; min-height:440px; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .legend { position:absolute; left:8px; z-index:3; font-size:12px; color:var(--mute); pointer-events:none; }
+  #lgTop { top:6px; } #lgBot { top:53%; } #lgCftc { top:76%; }
+  .cftc { margin:0 2px 8px; font-size:13px; color:var(--mute); }
+  .cftc b { font-weight:600; } .cftc .tag { margin-left:8px; padding:1px 6px; border-radius:4px; border:1px solid var(--line); }
+  .cftc .opp { color:#e3b341; border-color:#e3b341; }
+  .ranges { display:flex; gap:6px; margin-top:8px; }
+  .note { font-size:12px; color:var(--mute); margin-top:10px; line-height:1.6; }
+  .err { color:var(--short); }
+  .ranges .sep { display:inline-block; width:14px; }
+  .avg { display:flex; flex-wrap:wrap; gap:4px 18px; margin:0 2px 8px; font-size:13px; color:var(--mute); }
+  .avg b { font-weight:600; }
+  .avg .al { color:#ff7f50; } .avg .as { color:#58a6ff; }
+  .avg .loss { color:var(--short); } .avg .gain { color:var(--long); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="syms" id="syms"></div>
+
+  <div class="head">
+    <span class="sym" id="hSym">—</span>
+    <span class="big" id="hLong">—</span>
+    <span class="sub" id="hChg"></span>
+    <span class="sub" id="hPos"></span>
+    <span class="sub" id="hTime"></span>
+  </div>
+  <div class="avg" id="hAvg"></div>
+  <div class="cftc" id="hCftc"></div>
+  <div class="bar"><div id="hBar" style="width:50%"></div></div>
+
+  <div id="chart">
+    <div class="legend" id="lgTop"></div>
+    <div class="legend" id="lgBot"></div>
+    <div class="legend" id="lgCftc"></div>
+  </div>
+
+  <div class="ranges" id="ranges">
+    <button data-d="3">3日</button>
+    <button data-d="7" class="on">1週</button>
+    <button data-d="30">1か月</button>
+    <button data-d="0">全期間</button>
+    <span class="sep"></span>
+    <button data-m="abs" class="on" id="mAbs">実数</button>
+    <button data-m="rel" id="mRel">相対（30日）</button>
+  </div>
+
+  <div class="note" id="note">
+    上：1時間足（Yahoo Finance・参考値。ゴールドは先物 GC=F）／下：リテールの買い比率（Myfxbook、建玉量ベース・小数まで）。紫の点線は人数ベース（参考）。灰色の点線が50%。<br>
+    「相対（30日）」：各時点の直前30日間の最低を0・最高を100に換算した値（K氏の Public Bias との見比べ用。データの質が上がるわけではない）。<br>
+    最下段：CFTC 投機筋（非商業部門）のネットポジション（青＝ロング、橙＝ショート。ペアの向きに換算、円は反転）。火曜時点のデータを公表時点（金曜）から表示。<br>
+    破線：リテールの平均建値（橙＝ロング、青＝ショート、Myfxbook）。価格エリアの外にあるときは上端▲／下端▼に表示。縦軸をドラッグして広げると線も表示される。<br>
+    ゴールドの価格は先物のため、平均建値（現物）との差は数ドルずれることがある。<br>
+    時刻は日本時間。データは毎時05分・35分ごろ更新（反映まで最大10分程度）。
+  </div>
+</div>
+
+<script>
+const JST = 9 * 3600;
+const DAY = 86400;
+let symbols = [], cur = null, rangeDays = 7, lastData = null;
+
+const chartEl = document.getElementById('chart');
+const chart = LightweightCharts.createChart(chartEl, {
+  autoSize: true,
+  layout: { background: { color: '#0d1117' }, textColor: '#8b949e', fontSize: 11 },
+  grid: { vertLines: { color: '#1c2128' }, horzLines: { color: '#1c2128' } },
+  rightPriceScale: { borderColor: '#30363d', scaleMargins: { top: 0.03, bottom: 0.48 } },
+  timeScale: { borderColor: '#30363d', timeVisible: true, secondsVisible: false, rightOffset: 3 },
+  crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+  localization: { locale: 'ja-JP' },
+});
+
+const candles = chart.addCandlestickSeries({
+  upColor: '#3fb950', downColor: '#f85149', borderVisible: false,
+  wickUpColor: '#3fb950', wickDownColor: '#f85149',
+});
+
+const sent = chart.addLineSeries({
+  priceScaleId: 'sent', color: '#ff4d4d', lineWidth: 2,
+  lineType: LightweightCharts.LineType.WithSteps,
+  pointMarkersVisible: true, pointMarkersRadius: 2,
+  priceFormat: { type: 'custom', formatter: v => v.toFixed(1) + '%' },
+  autoscaleInfoProvider: orig => {
+    if (mode === 'rel') return { priceRange: { minValue: -5, maxValue: 105 } };
+    const r = orig();
+    if (!r || !r.priceRange) return { priceRange: { minValue: 40, maxValue: 60 } };
+    return { priceRange: {
+      minValue: Math.min(r.priceRange.minValue - 2, 45),
+      maxValue: Math.max(r.priceRange.maxValue + 2, 55) } };
+  },
+});
+chart.priceScale('sent').applyOptions({ scaleMargins: { top: 0.56, bottom: 0.24 } });
+sent.createPriceLine({ price: 50, color: '#8b949e', lineWidth: 1,
+  lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible: false });
+
+// 人数（ポジション数）ベースの買い比率（参考線）
+const sentPos = chart.addLineSeries({
+  priceScaleId: 'sent', color: '#d2a8ff', lineWidth: 1,
+  lineStyle: LightweightCharts.LineStyle.Dotted,
+  lineType: LightweightCharts.LineType.WithSteps,
+  priceLineVisible: false, crosshairMarkerVisible: false, title: '人数',
+});
+
+// CFTC 投機筋（非商業部門）ネットポジション：週次。公表時点（金曜）に階段状で表示
+const cftc = chart.addBaselineSeries({
+  priceScaleId: 'cftc', baseValue: { type: 'price', price: 0 },
+  topLineColor: '#58a6ff', topFillColor1: 'rgba(88,166,255,0.35)', topFillColor2: 'rgba(88,166,255,0.05)',
+  bottomLineColor: '#f0883e', bottomFillColor1: 'rgba(240,136,62,0.05)', bottomFillColor2: 'rgba(240,136,62,0.35)',
+  lineWidth: 2, lineType: LightweightCharts.LineType.WithSteps,
+  priceLineVisible: false, crosshairMarkerVisible: false,
+  priceFormat: { type: 'custom', formatter: v => (v / 1000).toFixed(0) + 'k' },
+  // 0 を必ず縦軸の範囲に含める（含めないと塗りつぶしが上の段まではみ出す）
+  autoscaleInfoProvider: orig => {
+    const r = orig();
+    if (!r || !r.priceRange) return r;
+    const lo = Math.min(r.priceRange.minValue, 0), hi = Math.max(r.priceRange.maxValue, 0);
+    const pad = (hi - lo) * 0.08 || 1000;
+    return { priceRange: { minValue: lo - pad, maxValue: hi + pad } };
+  },
+});
+chart.priceScale('cftc').applyOptions({ scaleMargins: { top: 0.80, bottom: 0.03 } });
+cftc.createPriceLine({ price: 0, color: '#8b949e', lineWidth: 1,
+  lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible: false });
+
+let mode = 'abs';   // abs = 実数, rel = 過去30日の最安0〜最高100に換算
+const fmtSent = v => mode === 'rel' ? v.toFixed(0) : v.toFixed(1) + '%';
+sent.applyOptions({ priceFormat: { type: 'custom', formatter: v => fmtSent(v) } });
+sentPos.applyOptions({ priceFormat: { type: 'custom', formatter: v => fmtSent(v) } });
+
+// リテール平均建値（ローソク足と同じ価格軸。遠く離れていても縦軸を潰さないよう自動スケール対象外）
+const avgOpts = (color, title) => ({
+  color, lineWidth: 2, lineStyle: LightweightCharts.LineStyle.Dashed,
+  lineType: LightweightCharts.LineType.WithSteps, title,
+  crosshairMarkerVisible: false, priceLineVisible: false,
+  autoscaleInfoProvider: () => null,
+});
+const avgLong  = chart.addLineSeries(avgOpts('#ff7f50', 'L平均'));
+const avgShort = chart.addLineSeries(avgOpts('#58a6ff', 'S平均'));
+
+// ---------- CSV
+async function getText(url) {
+  const r = await fetch(url + '?t=' + Date.now(), { cache: 'no-store' });
+  if (!r.ok) throw new Error(r.status);
+  return r.text();
+}
+function parseCsv(txt) {
+  const lines = txt.trim().split(/\r?\n/);
+  const head = lines.shift().split(',');
+  return lines.map(l => { const c = l.split(','); const o = {}; head.forEach((h, i) => o[h] = c[i]); return o; });
+}
+
+// a / (a + b) を % で（欠けていれば null）
+function ratio(a, b) {
+  a = parseFloat(a); b = parseFloat(b);
+  return (a >= 0 && b >= 0 && a + b > 0) ? 100 * a / (a + b) : null;
+}
+// 買い比率：建玉量から小数まで計算（過去の行も含めて）。無ければ CSV の long_pct
+function longPct(r) {
+  const v = ratio(r.mfb_long_vol, r.mfb_short_vol);
+  if (v !== null && !(parseFloat(r.oanda_long_pct) >= 0)) return v;   // OANDA 併用時は CSV の加重平均値を使う
+  const c = parseFloat(r.long_pct);
+  return isNaN(c) ? v : c;
+}
+// 相対値：各時点で「直前30日間の最安〜最高」を 0〜100 に換算（未来のデータは使わない）
+function toRelative(arr) {
+  const W = 30 * DAY, MINSPAN = 3 * DAY, out = [];
+  let j = 0;
+  for (let i = 0; i < arr.length; i++) {
+    const t = arr[i].time;
+    while (arr[j].time < t - W) j++;
+    if (t - arr[j].time < MINSPAN) { out.push({ time: t }); continue; }
+    let lo = Infinity, hi = -Infinity;
+    for (let k = j; k <= i; k++) { const v = arr[k].value; if (v < lo) lo = v; if (v > hi) hi = v; }
+    out.push({ time: t, value: hi > lo ? 100 * (arr[i].value - lo) / (hi - lo) : 50 });
+  }
+  return out;
+}
+function sentData(arr) { return mode === 'rel' ? toRelative(arr) : arr; }
+
+async function loadSymbol(sym) {
+  const out = { sent: [], sentPos: [], price: [], rows: [], avgL: [], avgS: [], cftc: [], cftcRows: [] };
+  try {
+    const rows = parseCsv(await getText(`data/${sym}.csv`));
+    out.rows = rows;
+    const m = new Map(), mp = new Map(), ml = new Map(), ms = new Map();
+    for (const r of rows) {
+      const t = Math.floor(+r.utc_unix / 3600) * 3600;   // 価格の足に揃える
+      const v = longPct(r);
+      if (v !== null) m.set(t, v);
+      const pv = ratio(r.mfb_long_positions, r.mfb_short_positions);
+      if (pv !== null) mp.set(t, pv);
+      const al = parseFloat(r.mfb_avg_long), as = parseFloat(r.mfb_avg_short);
+      if (al > 0) ml.set(t, al);
+      if (as > 0) ms.set(t, as);
+    }
+    const toSeries = mp => [...mp].sort((a, b) => a[0] - b[0]).map(([t, v]) => ({ time: t + JST, value: v }));
+    out.sent = toSeries(m);
+    out.sentPos = toSeries(mp);
+    out.avgL = toSeries(ml);
+    out.avgS = toSeries(ms);
+  } catch (e) { out.sentErr = e.message; }
+  try {
+    const rows = parseCsv(await getText(`data/price/${sym}.csv`));
+    out.price = rows.map(r => ({ time: +r.utc_unix + JST, open: +r.open, high: +r.high, low: +r.low, close: +r.close }))
+                    .filter(b => !isNaN(b.close)).sort((a, b) => a.time - b.time);
+  } catch (e) { out.priceErr = e.message; }
+  try {
+    out.cftcRows = parseCsv(await getText(`data/cftc/${sym}.csv`)).filter(r => r.report_date);
+    // 表示は価格データの少し前から（3年分すべて並べると時間軸が間延びするため）
+    const start = (out.price.length ? out.price[0].time : 0) - 21 * DAY;
+    const pts = out.cftcRows.map(r => ({ time: Math.floor(Date.parse(r.publish_utc) / 1000) + JST, value: +r.net }))
+                            .filter(p => !isNaN(p.time) && !isNaN(p.value));
+    let k = pts.findIndex(p => p.time >= start);
+    if (k > 0) k -= 1;                       // 表示開始時点で有効だった値を1つ残す
+    out.cftc = k < 0 ? [] : pts.slice(k);
+  } catch (e) { out.cftcErr = e.message; }
+
+  // 土日など「ローソク足が無い時間」の点を、ローソク足のある時間に寄せる。
+  // こうすると時間軸に空白ができず、普通のチャートのように詰めて表示される。
+  if (out.price.length) {
+    const ct = out.price.map(b => b.time);
+    const align = arr => {
+      const m = new Map();
+      let j = 0;
+      for (const p of arr) {
+        while (j < ct.length && ct[j] < p.time) j++;          // p 以降で最初のローソク足（週末の値は月曜の最初の足へ）
+        const t = j < ct.length ? ct[j] : ct[ct.length - 1];  // 最新足より後なら最新足へ
+        m.set(t, p.value);                                   // 同じ足に重なったら新しい値で上書き
+      }
+      return [...m].sort((a, b) => a[0] - b[0]).map(([time, value]) => ({ time, value }));
+    };
+    out.sent = align(out.sent);
+    out.sentPos = align(out.sentPos);
+    out.avgL = align(out.avgL);
+    out.avgS = align(out.avgS);
+    out.cftc = align(out.cftc);
+  }
+  return out;
+}
+
+// ---------- 表示
+function fmtTime(unixUtc) {
+  return new Date(unixUtc * 1000).toLocaleString('ja-JP',
+    { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+function digits(p) { return p < 50 ? 5 : p < 1000 ? 3 : 2; }
+
+// 現在値と平均建値の差（FX は pips、ゴールドはドル）
+function gap(sym, diff) {
+  if (sym === 'XAUUSD') return `${diff >= 0 ? '+' : '−'}$${Math.abs(diff).toFixed(1)}`;
+  const pip = sym.endsWith('JPY') ? 0.01 : 0.0001;
+  const p = diff / pip;
+  return `${p >= 0 ? '+' : '−'}${Math.abs(p).toFixed(0)}p`;
+}
+
+function avgHeader(sym, d) {
+  const el = document.getElementById('hAvg');
+  const price = d.price.length ? d.price[d.price.length - 1].close : null;
+  const al = d.avgL.length ? d.avgL[d.avgL.length - 1].value : null;
+  const as = d.avgS.length ? d.avgS[d.avgS.length - 1].value : null;
+  if (al === null && as === null) { el.innerHTML = '平均建値：データ蓄積中'; return; }
+  const dg = digits(al || as);
+  const part = (label, cls, avg, pnl) => avg === null ? '' :
+    `<span><b class="${cls}">${label} ${avg.toFixed(dg)}</b>` +
+    (price === null ? '' :
+      `（現在値まで ${gap(sym, price - avg)}・<span class="${pnl >= 0 ? 'gain' : 'loss'}">${pnl >= 0 ? '含み益' : '含み損'}</span>）`) +
+    `</span>`;
+  el.innerHTML =
+    part('ロング平均', 'al', al, price === null || al === null ? 0 : price - al) +
+    part('ショート平均', 'as', as, price === null || as === null ? 0 : as - price);
+}
+
+function cftcHeader(sym, d) {
+  const el = document.getElementById('hCftc');
+  if (!d.cftcRows.length) { el.innerHTML = '投機筋（CFTC）：このペアは対象外（ドルストレートと GOLD のみ）'; return; }
+  const r = d.cftcRows[d.cftcRows.length - 1];
+  const net = +r.net, chg = r.net_change === '' ? null : +r.net_change;
+  const side = net >= 0 ? 'ロング' : 'ショート';
+  const md = s => { const [y, m, dd] = s.slice(0, 10).split('-'); return `${+m}/${+dd}`; };
+  let html = `投機筋（CFTC 非商業）<b style="color:${net >= 0 ? '#58a6ff' : '#f0883e'}">ネット${side} ${Math.abs(net).toLocaleString()}枚</b>` +
+    (chg === null ? '' : `（前週比 ${chg >= 0 ? '+' : '−'}${Math.abs(chg).toLocaleString()}）`) +
+    `　${md(r.report_date)}時点・${md(r.publish_utc)}公表` + (sym === 'USDJPY' ? '　※円先物を反転' : '');
+  // リテールとの向き比較（K氏の「プロとリテールの乖離」）
+  const L = d.rows.length ? longPct(d.rows[d.rows.length - 1]) : null;
+  if (L !== null && L !== 50 && net !== 0) {
+    const retailLong = L > 50;
+    html += (retailLong !== (net > 0))
+      ? `<span class="tag opp">リテールと逆向き（リテール${retailLong ? '買い' : '売り'}優勢／投機筋${side}）</span>`
+      : `<span class="tag">リテールと同じ向き</span>`;
+  }
+  el.innerHTML = html;
+}
+
+function header(sym, d) {
+  document.getElementById('hSym').textContent = sym;
+  const rows = d.rows;
+  if (!rows.length) {
+    ['hLong', 'hChg', 'hPos', 'hTime'].forEach(id => document.getElementById(id).textContent = '');
+    document.getElementById('hLong').innerHTML = '<span class="err">データなし</span>';
+    return;
+  }
+  const last = rows[rows.length - 1];
+  const L = longPct(last);
+  document.getElementById('hLong').innerHTML =
+    `<span style="color:var(--long)">買 ${L.toFixed(1)}%</span> <span style="color:var(--short)">売 ${(100 - L).toFixed(1)}%</span>`;
+  document.getElementById('hBar').style.width = L + '%';
+
+  const t0 = +last.utc_unix - DAY;
+  let ref = null;
+  for (const r of rows) if (+r.utc_unix <= t0 + 1800) ref = r;
+  const chg = ref ? L - longPct(ref) : null;
+  document.getElementById('hChg').textContent =
+    chg === null ? '24h変化 —' : `24h変化 ${chg >= 0 ? '+' : ''}${chg.toFixed(1)}pt`;
+  const P = ratio(last.mfb_long_positions, last.mfb_short_positions);
+  document.getElementById('hPos').textContent =
+    (last.mfb_positions ? `ポジション数 ${(+last.mfb_positions).toLocaleString()}` : '') +
+    (P !== null ? `　人数ベース 買 ${P.toFixed(1)}%` : '');
+  document.getElementById('hTime').textContent = `更新 ${fmtTime(+last.utc_unix)}`;
+}
+
+function applyRange() {
+  const d = lastData;
+  if (!d) return;
+  const all = [...d.price.map(b => b.time), ...d.sent.map(p => p.time)];
+  if (!all.length) return;
+  const to = Math.max(...all), from = Math.min(...all);
+  if (rangeDays === 0) chart.timeScale().fitContent();
+  else chart.timeScale().setVisibleRange({ from: Math.max(from, to - rangeDays * DAY), to: to + 3600 });
+}
+
+async function show(sym) {
+  cur = sym;
+  document.querySelectorAll('#syms button').forEach(b => b.classList.toggle('on', b.dataset.s === sym));
+  const d = await loadSymbol(sym);
+  if (cur !== sym) return;
+  lastData = d;
+  candles.setData(d.price);
+  if (d.price.length) {
+    const dg = digits(d.price[d.price.length - 1].close);
+    candles.applyOptions({ priceFormat: { type: 'price', precision: dg, minMove: Math.pow(10, -dg) } });
+  }
+  sent.setData(sentData(d.sent));
+  sentPos.setData(sentData(d.sentPos));
+  cftc.setData(d.cftc);
+  const fmt = d.price.length ? digits(d.price[d.price.length - 1].close) : 5;
+  const pf = { type: 'price', precision: fmt, minMove: Math.pow(10, -fmt) };
+  avgLong.applyOptions({ priceFormat: pf });
+  avgShort.applyOptions({ priceFormat: pf });
+  header(sym, d);
+  avgHeader(sym, d);
+  cftcHeader(sym, d);
+  document.getElementById('lgTop').innerHTML = d.price.length ? '' : '<span class="err">価格データなし（次回の更新後に表示）</span>';
+  applyRange();
+  clipAvg(true);
+  setTimeout(() => clipAvg(true), 50);   // 縦軸の自動調整が終わってから再計算
+  updateLegend(null);
+}
+
+// 平均建値は、価格エリア（下段の買い比率エリアより上）に見えている価格帯の分だけ描画する。
+// 範囲外にあるときは、価格エリアの上端／下端に目印ラベルを出す。
+const edgeTop = document.createElement('div');
+const edgeBot = document.createElement('div');
+for (const el of [edgeTop, edgeBot]) {
+  el.style.cssText = 'position:absolute;left:8px;z-index:3;font-size:12px;line-height:1.5;' +
+    'pointer-events:none;display:none;background:rgba(13,17,23,.75);padding:1px 6px;border-radius:4px;';
+  chartEl.appendChild(el);
+}
+const PRICE_AREA = 0.53;   // 価格エリアの下端（ペイン高さに対する割合）。買い比率は 0.56〜、CFTC は 0.80〜
+let clipKey = '';
+
+function clipAvg(force) {
+  const d = lastData; if (!d) return;
+  const paneH = chartEl.clientHeight - chart.timeScale().height();
+  let hi = candles.coordinateToPrice(0);
+  let lo = candles.coordinateToPrice(paneH * PRICE_AREA);
+  if (hi === null || lo === null) {          // 描画前などで座標が取れない場合はローソク足の高安で代用
+    const vr = chart.timeScale().getVisibleRange();
+    const vis = vr ? d.price.filter(b => b.time >= vr.from && b.time <= vr.to) : d.price;
+    if (!vis.length) return;
+    lo = Math.min(...vis.map(b => b.low)); hi = Math.max(...vis.map(b => b.high));
+  }
+  const key = `${cur}|${lo}|${hi}|${d.avgL.length}|${d.avgS.length}`;
+  if (!force && key === clipKey) return;
+  clipKey = key;
+
+  const clip = arr => arr.map(p => (p.value >= lo && p.value <= hi) ? p : { time: p.time });
+  avgLong.setData(clip(d.avgL));
+  avgShort.setData(clip(d.avgS));
+
+  // 範囲外の目印（最新値で判定）
+  const price = d.price.length ? d.price[d.price.length - 1].close : null;
+  const dg = price ? digits(price) : 5;
+  const items = [
+    ['L平均', '#ff7f50', d.avgL.length ? d.avgL[d.avgL.length - 1].value : null],
+    ['S平均', '#58a6ff', d.avgS.length ? d.avgS[d.avgS.length - 1].value : null],
+  ];
+  const up = [], dn = [];
+  for (const [label, color, v] of items) {
+    if (v === null) continue;
+    const g = price === null ? '' : `（${gap(cur, v - price)}）`;
+    const html = `<span style="color:${color}">${label} ${v.toFixed(dg)}${g}</span>`;
+    if (v > hi) up.push('▲ ' + html);
+    else if (v < lo) dn.push('▼ ' + html);
+  }
+  edgeTop.style.top = '24px';
+  edgeTop.innerHTML = up.join('　');
+  edgeTop.style.display = up.length ? 'block' : 'none';
+  edgeBot.style.top = `${Math.round(paneH * PRICE_AREA) - 22}px`;
+  edgeBot.innerHTML = dn.join('　');
+  edgeBot.style.display = dn.length ? 'block' : 'none';
+}
+
+// 時間軸のスクロール・縦軸のドラッグ・ホイール・リサイズのたびに再計算
+let clipPending = false;
+function scheduleClip() {
+  if (clipPending) return;
+  clipPending = true;
+  requestAnimationFrame(() => { clipPending = false; clipAvg(false); });
+}
+chart.timeScale().subscribeVisibleTimeRangeChange(scheduleClip);
+chart.subscribeCrosshairMove(scheduleClip);
+for (const ev of ['pointerup', 'pointermove', 'wheel', 'dblclick']) chartEl.addEventListener(ev, scheduleClip, { passive: true });
+window.addEventListener('resize', scheduleClip);
+
+function updateLegend(param) {
+  const d = lastData; if (!d) return;
+  let bar = null, s = null, sp = null, al = null, as = null;
+  if (param && param.time) {
+    bar = param.seriesData.get(candles) || null;
+    s = param.seriesData.get(sent) || null;
+    sp = param.seriesData.get(sentPos) || null;
+    al = param.seriesData.get(avgLong) || null;
+    as = param.seriesData.get(avgShort) || null;
+  } else {
+    bar = d.price[d.price.length - 1] || null;
+    const ss = sentData(d.sent), sps = sentData(d.sentPos);
+    s = ss[ss.length - 1] || null;
+    sp = sps[sps.length - 1] || null;
+    al = d.avgL[d.avgL.length - 1] || null;
+    as = d.avgS[d.avgS.length - 1] || null;
+  }
+  if (d.price.length) {
+    const dg = bar ? digits(bar.close) : 2;
+    let t = bar ? `終値 ${bar.close.toFixed(dg)}` : '';
+    if (al) t += `　L平均 ${al.value.toFixed(dg)}`;
+    if (as) t += `　S平均 ${as.value.toFixed(dg)}`;
+    document.getElementById('lgTop').textContent = t;
+  }
+  const lab = mode === 'rel' ? '買い比率（30日相対）' : '買い比率';
+  let tb = s && s.value !== undefined ? `${lab} ${fmtSent(s.value)}` : '';
+  if (sp && sp.value !== undefined) tb += `　人数ベース ${fmtSent(sp.value)}`;
+  document.getElementById('lgBot').textContent = tb;
+  let c = null;
+  if (param && param.time) c = param.seriesData.get(cftc) || null;
+  else c = d.cftc[d.cftc.length - 1] || null;
+  document.getElementById('lgCftc').textContent = c && c.value !== undefined
+    ? `投機筋ネット ${c.value >= 0 ? '+' : '−'}${Math.abs(c.value).toLocaleString()}枚` : (d.cftc.length ? '' : '');
+}
+chart.subscribeCrosshairMove(updateLegend);
+
+document.getElementById('ranges').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.m) {
+    mode = b.dataset.m;
+    document.querySelectorAll('#ranges button[data-m]').forEach(x => x.classList.toggle('on', x === b));
+    if (lastData) {
+      sent.setData(sentData(lastData.sent));
+      sentPos.setData(sentData(lastData.sentPos));
+      applyRange();
+      updateLegend(null);
+    }
+    return;
+  }
+  rangeDays = +b.dataset.d;
+  document.querySelectorAll('#ranges button[data-d]').forEach(x => x.classList.toggle('on', x === b));
+  applyRange();
+});
+
+// ---------- 起動
+(async () => {
+  try {
+    const cfg = JSON.parse(await getText('config.json'));
+    symbols = cfg.symbols.map(s => s.toUpperCase());
+  } catch (e) {
+    symbols = ['EURUSD', 'GBPUSD', 'AUDUSD', 'USDJPY', 'EURJPY', 'GBPJPY', 'EURAUD', 'XAUUSD'];
+  }
+  const box = document.getElementById('syms');
+  for (const s of symbols) {
+    const b = document.createElement('button');
+    b.textContent = s === 'XAUUSD' ? 'GOLD' : s; b.dataset.s = s;
+    b.onclick = () => { try { localStorage.setItem('pb_sym', s); } catch (_) {} show(s); };
+    box.appendChild(b);
+  }
+  let first = symbols[0];
+  try { const s = localStorage.getItem('pb_sym'); if (s && symbols.includes(s)) first = s; } catch (_) {}
+  show(first);
+  setInterval(() => cur && show(cur), 10 * 60 * 1000);
+})();
+</script>
+</body>
+</html>
