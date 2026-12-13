@@ -38,7 +38,8 @@ OANDA_HOSTS = {
 
 HEADER = ["utc_unix", "long_pct", "mfb_long_pct", "oanda_long_pct",
           "mfb_long_vol", "mfb_short_vol", "mfb_positions", "utc_iso",
-          "mfb_avg_long", "mfb_avg_short"]
+          "mfb_avg_long", "mfb_avg_short",
+          "mfb_long_positions", "mfb_short_positions", "pos_long_pct"]
 
 log = logging.getLogger("publicbias")
 
@@ -209,6 +210,15 @@ def append_row(path, row):
         w.writerow(row)
 
 
+def _ratio(a, b):
+    """a / (a + b) を % で返す（どちらかが欠けていれば None）"""
+    try:
+        a, b = float(a), float(b)
+    except (TypeError, ValueError):
+        return None
+    return 100.0 * a / (a + b) if a >= 0 and b >= 0 and a + b > 0 else None
+
+
 def _num(v, fmt="{:.2f}"):
     return "" if v is None else fmt.format(v)
 
@@ -251,7 +261,12 @@ def main():
         attempted += 1
 
         m = mfb.get(sym)
-        mfb_long = float(m["longPercentage"]) if m and m.get("longPercentage") is not None else None
+        # Myfxbook の longPercentage は建玉量比率を整数に丸めた値なので、建玉量から小数まで計算し直す
+        mfb_long = _ratio(m.get("longVolume"), m.get("shortVolume")) if m else None
+        if mfb_long is None and m and m.get("longPercentage") is not None:
+            mfb_long = float(m["longPercentage"])
+        # 人数（ポジション数）ベースの比率（参考値として別列に保存）
+        pos_long = _ratio(m.get("longPositions"), m.get("shortPositions")) if m else None
         oa = oanda_long_pct(cfg, sym)
         long_pct = blend({"myfxbook": mfb_long, "oanda": oa}, weights)
         if long_pct is None:
@@ -266,6 +281,9 @@ def main():
             now.strftime("%Y-%m-%dT%H:%MZ"),
             m.get("avgLongPrice", "") if m else "",
             m.get("avgShortPrice", "") if m else "",
+            m.get("longPositions", "") if m else "",
+            m.get("shortPositions", "") if m else "",
+            _num(pos_long),
         ])
         written += 1
         log.info(f"{sym}: long={long_pct:.2f}%  (myfxbook={mfb_long}, oanda={oa})")
