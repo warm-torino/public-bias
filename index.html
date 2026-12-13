@@ -241,6 +241,27 @@ async function loadSymbol(sym) {
     if (k > 0) k -= 1;                       // 表示開始時点で有効だった値を1つ残す
     out.cftc = k < 0 ? [] : pts.slice(k);
   } catch (e) { out.cftcErr = e.message; }
+
+  // 土日など「ローソク足が無い時間」の点を、ローソク足のある時間に寄せる。
+  // こうすると時間軸に空白ができず、普通のチャートのように詰めて表示される。
+  if (out.price.length) {
+    const ct = out.price.map(b => b.time);
+    const align = arr => {
+      const m = new Map();
+      let j = 0;
+      for (const p of arr) {
+        while (j < ct.length && ct[j] < p.time) j++;          // p 以降で最初のローソク足（週末の値は月曜の最初の足へ）
+        const t = j < ct.length ? ct[j] : ct[ct.length - 1];  // 最新足より後なら最新足へ
+        m.set(t, p.value);                                   // 同じ足に重なったら新しい値で上書き
+      }
+      return [...m].sort((a, b) => a[0] - b[0]).map(([time, value]) => ({ time, value }));
+    };
+    out.sent = align(out.sent);
+    out.sentPos = align(out.sentPos);
+    out.avgL = align(out.avgL);
+    out.avgS = align(out.avgS);
+    out.cftc = align(out.cftc);
+  }
   return out;
 }
 
