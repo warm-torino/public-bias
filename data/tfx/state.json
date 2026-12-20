@@ -1,0 +1,35 @@
+{
+ "last_try": "2026-12-20T02:03:46+00:00",
+ "results": {
+  "https://www.click365.jp/resorces/doc/weekly_sellbuy.xls": {
+   "status": 200,
+   "type": "application/vnd.ms-excel",
+   "bytes": 75776,
+   "final": "https://www.click365.jp/resorces/doc/weekly_sellbuy.xls",
+   "sha1": "6b4b99815f1f",
+   "saved": true
+  },
+  "https://www.tfx.co.jp/kawase/document/weekly_sellbuy.xls": {
+   "status": 404,
+   "type": "text/html",
+   "bytes": 11803,
+   "final": "https://www.tfx.co.jp/kawase/document/weekly_sellbuy.xls"
+  },
+  "https://www.tfx.co.jp/kawase/document/fx_sellbuy.xls": {
+   "status": 200,
+   "type": "application/vnd.ms-excel",
+   "bytes": 48128,
+   "final": "https://www.tfx.co.jp/kawase/document/fx_sellbuy.xls",
+   "sha1": "c75fe9b0b6a8",
+   "saved": true
+  },
+  "https://www.click365.jp/resorces/doc/weekly_sellbuy.xlsx": {
+   "status": 404,
+   "type": "text/html; charset=UTF-8",
+   "bytes": 12487,
+   "final": "https://www.click365.jp/resorces/doc/weekly_sellbuy.xlsx"
+  }
+ },
+ "sha_weekly_sellbuy.xls": "6b4b99815f1f",
+ "sha_fx_sellbuy.xls": "c75fe9b0b6a8"
+}

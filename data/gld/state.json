@@ -1,0 +1,17 @@
+{
+ "last_try": "2026-12-20T02:03:58+00:00",
+ "results": {
+  "https://www.spdrgoldshares.com/assets/dynamic/GLD/GLD_US_archive_EN.csv": {
+   "status": 200,
+   "type": "application/pdf",
+   "bytes": 697287,
+   "saved": true
+  },
+  "https://www.spdrgoldshares.com/assets/dynamic/GLD/GLD_US_archive_EN.xlsx": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "bytes": 14315
+  }
+ },
+ "sha_GLD_US_archive_EN.csv": "3da0c68a8dbd"
+}
