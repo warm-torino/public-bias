@@ -8,7 +8,7 @@
     "instruments": { "XAUUSD": "XAU_USD" }
   },
 
-  "weights": { "myfxbook": 1.0, "oanda": 1.0 },
+  "weights": { "myfxbook": 1.0, "oanda": 0.0 },
 
   "output_dir": "data"
 }
