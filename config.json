@@ -1,5 +1,5 @@
 {
-  "symbols": ["EURUSD", "GBPUSD", "AUDUSD", "USDJPY", "EURJPY", "GBPJPY", "EURAUD", "XAUUSD"],
+  "symbols": ["EURUSD", "GBPUSD", "AUDUSD", "USDJPY", "EURJPY", "GBPJPY", "EURAUD", "XAUUSD", "BTCUSD"],
 
   "myfxbook": {},
 
