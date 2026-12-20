@@ -26,7 +26,8 @@ jobs:
       - run: pip install -r requirements.txt
 
       - name: Collect
-        run: python collector.py
+        # 一時的な失敗（Myfxbook の応答遅延など）は 60 秒後に1回だけ再試行する
+        run: python collector.py || (echo "retry in 60s"; sleep 60; python collector.py)
         env:
           MYFXBOOK_EMAIL: ${{ secrets.MYFXBOOK_EMAIL }}
           MYFXBOOK_PASSWORD: ${{ secrets.MYFXBOOK_PASSWORD }}
@@ -39,6 +40,14 @@ jobs:
       - name: CFTC
         run: python cftc_collector.py
         continue-on-error: true   # 週に数回だけ CFTC にアクセス。失敗しても他の保存は続ける
+
+      - name: TFX (くりっく365 売買別建玉・週次)
+        run: python tfx_collector.py
+        continue-on-error: true   # 6時間に1回だけアクセス。失敗しても他の保存は続ける
+
+      - name: GLD (金ETF保有量)
+        run: python gld_collector.py
+        continue-on-error: true   # 12時間に1回だけアクセス。失敗しても他の保存は続ける
 
       - name: Commit CSV
         run: |

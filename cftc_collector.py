@@ -6,9 +6,10 @@ CFTC Collector
 CFTC の建玉明細（Legacy・Futures Only）から、非商業部門（投機筋）の
 ロング・ショート・ネットを取得し、data/cftc/<SYMBOL>.csv に保存する。
 
-・データは毎週火曜時点のもの。CFTC の公表は通常、金曜の米東部 15:30。
+・2026/12/16 から週2回：月曜時点→水曜、水曜時点→金曜に公表（米東部 15:30）。
+  それ以前は火曜時点→金曜公表。
 ・ペアの向きに合わせて符号をそろえる（円先物は USDJPY と逆なので反転）。
-・前回の報告日から 92 時間（火曜 0 時 → 金曜 20 時 UTC）経つまでは取得しない。
+・前回の報告日から 66 時間（月曜0時→水曜20時 / 水曜0時→金曜20時 UTC の手前）経つまでは取得しない。
   → 毎時の collect から呼んでも、実際に CFTC へアクセスするのは週に数回だけ。
 
 CSV: report_date,publish_utc,noncomm_long,noncomm_short,net,net_change,open_interest
@@ -34,9 +35,10 @@ MARKETS = {
     "AUDUSD": ("232741", 1),    # AUSTRALIAN DOLLAR (CME)
     "USDJPY": ("097741", -1),   # JAPANESE YEN (CME) → 反転
     "XAUUSD": ("088691", 1),    # GOLD (COMEX)
+    "WTI": ("067651", 1),       # WTI CRUDE OIL (NYMEX)
 }
 YEARS_BACK = 3
-WAIT_HOURS = 92
+WAIT_HOURS = 66
 HEADER = ["report_date", "publish_utc", "noncomm_long", "noncomm_short", "net", "net_change", "open_interest"]
 
 
@@ -82,8 +84,10 @@ def fetch(code, since):
 
 
 def publish_time(report_date):
-    # 火曜時点 → 同じ週の金曜 20:30 UTC ごろ公表（米東部 15:30。夏時間は 19:30 UTC）
-    return (report_date + timedelta(days=3)).replace(hour=20, minute=30)
+    # 2026/12/14 以降：月曜→水曜、水曜→金曜（2日後）。それ以前：火曜→金曜（3日後）
+    # 公表は米東部 15:30（冬時間 20:30 UTC、夏時間 19:30 UTC）
+    days = 2 if report_date >= datetime(2026, 12, 14, tzinfo=timezone.utc) else 3
+    return (report_date + timedelta(days=days)).replace(hour=20, minute=30)
 
 
 def main():
