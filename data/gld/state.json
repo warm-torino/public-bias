@@ -1,10 +1,10 @@
 {
- "last_try": "2026-12-21T03:07:42+00:00",
+ "last_try": "2026-12-21T16:03:04+00:00",
  "results": {
   "https://www.spdrgoldshares.com/assets/dynamic/GLD/GLD_US_archive_EN.csv": {
    "status": 200,
    "type": "application/pdf",
-   "bytes": 697287
+   "bytes": 697285
   },
   "https://www.spdrgoldshares.com/assets/dynamic/GLD/GLD_US_archive_EN.xlsx": {
    "status": 404,
