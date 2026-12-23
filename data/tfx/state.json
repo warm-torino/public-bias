@@ -1,5 +1,5 @@
 {
- "last_try": "2026-12-23T00:07:37+00:00",
+ "last_try": "2026-12-23T07:07:35+00:00",
  "results": {
   "https://www.click365.jp/resorces/doc/weekly_sellbuy.xls": {
    "status": 200,
@@ -9,9 +9,9 @@
    "sha1": "22c0fa071437"
   },
   "https://www.tfx.co.jp/kawase/document/weekly_sellbuy.xls": {
-   "status": 503,
+   "status": 404,
    "type": "text/html",
-   "bytes": 278,
+   "bytes": 11803,
    "final": "https://www.tfx.co.jp/kawase/document/weekly_sellbuy.xls"
   }
  },
